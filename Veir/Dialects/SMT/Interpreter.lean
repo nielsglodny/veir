@@ -13,22 +13,28 @@ Interpret an `smt` operation on concrete values: a value of sort `!smt.bool` is 
 
 A free variable has no value of its own: `smt.declare_fun` asks the enclosing `smt.solver` for
 one, and `smt.assert` hands an assertion to that solver. `smt.solver` and `smt.check` run
-regions, so `CTree.interpretOp` interprets them with `SMT.interpretRegionOpCTree` instead. Here, and so in Puddle patterns, they fail.
+regions, so `CTree.interpretOp` interprets them with `SMT.interpretRegionOpCTree` instead. Here,
+and so in Puddle patterns, they fail.
 -/
 def SMT.interpretOpCTree {EIn : Type} {E : EIn → Type} [ErrorE -< E] [SmtE -< E]
-    (opType : SMT) (operands : Array RuntimeValue) (mem : MemoryState) :
+    (opType : SMT) (properties : SMT.propertiesOf opType) (operands : Array RuntimeValue)
+    (mem : MemoryState) :
     CTree E FreezeC (Array RuntimeValue × MemoryState × Option ControlFlowAction) :=
-  match opType, operands.toList with
-  | .not, [.smtBool x] => return (#[.smtBool !x], mem, none)
-  | .eq, [.smtBool x, .smtBool y] => return (#[.smtBool (x == y)], mem, none)
-  | .declare_fun, [] => do
+  match opType, properties, operands.toList with
+  | .constant, (value : Bool), [] => return (#[.smtBool value], mem, none)
+  | .not, _, [.smtBool x] => return (#[.smtBool !x], mem, none)
+  | .or, _, inputs => do
+    let some inputs := inputs.mapM (fun | .smtBool x => some x | _ => none) | fail
+    return (#[.smtBool (inputs.any id)], mem, none)
+  | .eq, _, [.smtBool x, .smtBool y] => return (#[.smtBool (x == y)], mem, none)
+  | .declare_fun, _, [] => do
     let x ← CTree.trigger (SubE := SmtE) .declare
     return (#[.smtBool x], mem, none)
-  | .assert, [.smtBool holds] => do
+  | .assert, _, [.smtBool holds] => do
     CTree.trigger (SubE := SmtE) (.assert holds)
     return (#[], mem, none)
-  | .yield, _ => return (#[], mem, some (.return operands))
-  | _, _ => fail
+  | .yield, _, _ => return (#[], mem, some (.return operands))
+  | _, _, _ => fail
 
 /--
 Interpret an `smt` operation with regions. `smt.solver` runs its body on its operands, which

@@ -32,4 +32,22 @@ theorem notNot_valid : CTree.Pattern.Valid notNot := by
   intro _ value
   cases value <;> simp_all
 
+/-- `smt.or %x, (smt.constant true) → smt.constant true`, where `%x` may be a free variable. -/
+private def orTrue : Pattern OpCode :=
+  Pattern.Builder
+    (do
+      let ty ← MatchProg.type (Attr := TypeAttr)
+      let x ← MatchProg.value ty
+      let t ← MatchProg.operation (.smt .constant) #[] #[ty] (fun (value : Bool) => value)
+      let _ ← MatchProg.root (.smt .or) #[x, t.res[0]!] #[ty]
+      return t.res[0]!)
+    pure (fun t => t)
+
+theorem orTrue_valid : CTree.Pattern.Valid orTrue := by
+  unfold orTrue
+  simpPuddleValid
+  simp [puddle]
+  intro _ value _ _ _ _ memory
+  cases value <;> simp [OperationResult.isRefinedBy_refl]
+
 end SMTPuddleTest

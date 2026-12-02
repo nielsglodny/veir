@@ -18,6 +18,8 @@ inductive SMT where
 | bv__neg
 | eq
 | not
+| or
+| constant
 | declare_fun
 | assert
 | check
@@ -28,17 +30,30 @@ deriving Inhabited, Repr, Hashable, DecidableEq
 @[expose, implicit_reducible, properties_of]
 def SMT.propertiesOf (op : SMT) : Type :=
 match op with
+| .constant => Bool
 | _ => Unit
 
+/-- The `value` of `smt.constant` is an MLIR `BoolAttr`, which is an `i1` integer attribute. -/
 def SMT.fromAttrDict
-    (op : SMT) (_attrDict : Std.HashMap ByteArray Attribute) :
+    (op : SMT) (attrDict : Std.HashMap ByteArray Attribute) :
     Except String (SMT.propertiesOf op) := by
-  cases op <;> exact .ok ()
+  cases op
+  case constant =>
+    exact match attrDict["value".toUTF8]? with
+      | some (.integerAttr attr) =>
+        if attr.type = IntegerType.signless 1 then .ok (show Bool from attr.value != 0)
+        else .error "smt.constant: expected 'value' to be a Boolean attribute"
+      | _ => .error "smt.constant: missing Boolean 'value' property"
+  all_goals exact .ok ()
 
 def SMT.toAttrDict
-    (_op : SMT) (_props : SMT.propertiesOf _op) :
+    (op : SMT) (props : SMT.propertiesOf op) :
     Std.HashMap ByteArray Attribute :=
-  Std.HashMap.emptyWithCapacity 0
+  match op, props with
+  | .constant, (value : Bool) =>
+    let attr : Attribute := IntegerAttr.mk (if value then 1 else 0) (IntegerType.signless 1)
+    Std.HashMap.ofList [("value".toUTF8, attr)]
+  | _, _ => Std.HashMap.emptyWithCapacity 0
 
 /-- Solver commands are not pure: they must neither be merged nor removed. -/
 @[get_effects]
@@ -46,14 +61,15 @@ def SMT.getEffects
     (op : SMT) (_props : SMT.propertiesOf op) : MemoryEffects :=
   match op with
   | .declare_fun | .assert | .check | .solver => .unknown
-  | .bv__add | .bv__neg | .eq | .not | .yield => .none
+  | .bv__add | .bv__neg | .eq | .not | .or | .constant | .yield => .none
 
 /-- SMT terms are symbolic, so poison never flows through an SMT operation. -/
 def SMT.propagatesPoison (_op : SMT) : Bool :=
   false
 
-def SMT.isConstantLike (_op : SMT) : Bool :=
-  false
+/-- `smt.constant` has MLIR's `ConstantLike` trait. -/
+def SMT.isConstantLike (op : SMT) : Bool :=
+  op = .constant
 
 def SMT.hasSSADominance (_op : SMT) (_index : Nat) : Bool :=
   true
@@ -131,6 +147,17 @@ def SMT.verifyLocalInvariants {OpInfo : Type} [IsOpCode OpInfo] [HasDialect OpIn
   | .solver =>
     if (op.getResultTypes! ctx.raw).any (·.smtSort?.isSome) then
       throw s!"{instrName}: Expected results not to have an SMT sort"
+  /- `smt.or` is variadic. As in MLIR, its documented minimum of two inputs is not verified. -/
+  | .or => do
+    for i in [0:op.getNumOperands! ctx.raw] do
+      if ((op.getOperand! ctx.raw i).getType! ctx.raw).smtSort? ≠ some .bool then
+        throw s!"{instrName}: Expected operand {i} to have type !smt.bool"
+    op.verifyResultTypeMatches ctx (TypeAttr.of SMT.SortType .bool)
+      s!"{instrName}: Expected result 0 to have type !smt.bool"
+  | .constant => do
+    op.verifyPlainOpCounts ctx opIn 0 1
+    op.verifyResultTypeMatches ctx (TypeAttr.of SMT.SortType .bool)
+      s!"{instrName}: Expected result 0 to have type !smt.bool"
   | .not | .assert | .check | .yield => pure ()
 
 instance : HasOpInfo SMT where

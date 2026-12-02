@@ -62,7 +62,8 @@ def solve (body : FunctionTree α) : FunctionTree α :=
 
 /-- `solve` a solver body whose nested regions are requests `R`, which `runRegion` runs. -/
 def solveRegion {RIn : Type} {R : RIn → Type}
-    (runRegion : (r : RIn) → CTree (R ⊕ₑ (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)))) FreezeC (R r))
+    (runRegion :
+      (r : RIn) → CTree (R ⊕ₑ (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)))) FreezeC (R r))
     (body : CTree (R ⊕ₑ (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)))) FreezeC α) :
     CTree (R ⊕ₑ (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)))) FreezeC α :=
   CTree.interp CTree.trigger (solve (CTree.interp_mrec runRegion body))

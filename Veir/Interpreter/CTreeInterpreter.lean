@@ -40,7 +40,7 @@ def interpretOp' (opType : OpCode) (properties : propertiesOf opType)
     Builtin.interpretOpCTree opType properties resultTypes operands blockOperands mem
   | .func .call => interpretCall Func.callInterface properties operands mem
   | .riscv_cf .call => interpretCall Riscv_Cf.callInterface properties operands mem
-  | .smt opType => SMT.interpretOpCTree opType operands mem
+  | .smt opType => SMT.interpretOpCTree opType properties operands mem
   /- Other dialects rely on lifting the `Interp`-based interpreter. -/
   | opType =>
     monadLift <| Veir.interpretOp' opType properties resultTypes operands blockOperands mem
