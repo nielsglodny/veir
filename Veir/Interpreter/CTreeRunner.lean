@@ -10,7 +10,7 @@ open CTree
 namespace Veir
 
 /--
-Run a tree with the `UBE`, `ErrorE`, and `FreezeC` effects. The handling for
+Run a tree with the `SmtE`, `UBE`, `ErrorE`, and `FreezeC` effects. The handling for
 `FreezeC` is provided by the `freezeHandler` argument.
 
 TODO: Support LLUBI's '-undef-behavior=mode'. We currently choose 'zero' as the default instead of
@@ -22,7 +22,8 @@ partial def Tree.run {R : Type} (t : Tree R)
   | .ret r => .ok r
   | .tau (.inl .c1) k => run (k PUnit.unit) freezeHandler
   | .tau (.inr c) k => run (k (freezeHandler c)) freezeHandler
-  | .vis (.inl _) _ => .fail none
-  | .vis (.inr _) _ => .ub none
+  | .vis (.inr (.inr _)) _ => .ub none
+  /- An SMT command outside of an `smt.solver` fails. -/
+  | .vis _ _ => .fail none
 
 end Veir

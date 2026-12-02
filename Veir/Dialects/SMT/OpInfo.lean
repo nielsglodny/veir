@@ -127,7 +127,11 @@ def SMT.verifyLocalInvariants {OpInfo : Type} [IsOpCode OpInfo] [HasDialect OpIn
     op.verifyPlainOpCounts ctx opIn 0 1
     op.verifyResultTypeMatches ctx (TypeAttr.of SMT.SortType .bool)
       s!"{instrName}: Expected result 0 to have type !smt.bool"
-  | .not | .assert | .check | .solver | .yield => pure ()
+  /- No SMT value leaves a solver, so its results do not depend on its free variables. -/
+  | .solver =>
+    if (op.getResultTypes! ctx.raw).any (·.smtSort?.isSome) then
+      throw s!"{instrName}: Expected results not to have an SMT sort"
+  | .not | .assert | .check | .yield => pure ()
 
 instance : HasOpInfo SMT where
   verifyLocalInvariants := SMT.verifyLocalInvariants

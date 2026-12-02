@@ -118,9 +118,27 @@ structure CallEIn where
 abbrev CallE (_ : CallEIn) : Type :=
   MemoryState × Array RuntimeValue
 
-/-- Trees whose function calls have not yet been interpreted. -/
+/-! ## SMT Effect -/
+
+/-- An SMT command to the enclosing `smt.solver` (input type). -/
+inductive SmtEIn where
+  /-- `smt.declare_fun`: the value of a fresh free variable of sort `!smt.bool`. -/
+  | declare
+  /-- `smt.assert`: assert that `holds`. -/
+  | assert (holds : Bool)
+  /-- `smt.check`: whether the assertions so far are satisfiable. -/
+  | check
+
+/-- The answer to an SMT command. A refinement must match an effect on all of its answers. -/
+abbrev SmtE (e : SmtEIn) : Type :=
+  match e with
+  | .declare => Bool
+  | .assert _ => Unit
+  | .check => Bool
+
+/-- Trees whose function calls and SMT commands have not yet been interpreted. -/
 abbrev FunctionTree (α : Type) :=
-  CTree (CallE ⊕ₑ (ErrorE ⊕ₑ UBE)) FreezeC α
+  CTree (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE))) FreezeC α
 
 /--
 Interpret a call-like operation by triggering a `CallE` effect on the symbol of its callee. Calling
@@ -158,15 +176,15 @@ abbrev RunRegionE (ctx : WfIRContext OpCode) (σ : Type) (_ : RunRegionEIn ctx �
 
 /-- Trees whose region calls have not yet been interpreted. -/
 abbrev RegionTree (ctx : WfIRContext OpCode) (σ α : Type) :=
-  CTree (RunRegionE ctx σ ⊕ₑ (CallE ⊕ₑ (ErrorE ⊕ₑ UBE))) FreezeC α
+  CTree (RunRegionE ctx σ ⊕ₑ (CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)))) FreezeC α
 
 /-- Request region execution without choosing its recursive interpretation. -/
 def runRegion (region : RegionPtr) (values : Array RuntimeValue) (state : σ)
     (inBounds : region.InBounds ctx.raw := by grind) : RegionTree ctx σ (σ × Array RuntimeValue) :=
   CTree.trigger (SubE := RunRegionE ctx σ) ⟨region, values, state, inBounds⟩
 
-/-- A CTree with the error and UB effect, and the freeze choice. -/
-abbrev Tree (α : Type) := CTree (ErrorE ⊕ₑ UBE) FreezeC α
+/-- A CTree with the SMT, error, and UB effects, and the freeze choice. -/
+abbrev Tree (α : Type) := CTree (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE)) FreezeC α
 
 /-! ## Monad Lifting To CTrees -/
 

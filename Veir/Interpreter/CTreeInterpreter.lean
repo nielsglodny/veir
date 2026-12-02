@@ -7,6 +7,7 @@ public import Veir.Dialects.LLVM.Interpreter
 public import Veir.Dialects.GMIR.Interpreter
 public import Veir.Dialects.RISCV.Interpreter
 public import Veir.Dialects.SMT.Interpreter
+public import Veir.Dialects.SMT.Solver
 
 public section
 
@@ -84,8 +85,8 @@ def interpretOp (op : OperationPtr) {ctx : WfIRContext OpCode}
     (op.getResultTypes ctx.raw) operands (op.getSuccessors ctx.raw) state.memory
     (op.getRegions ctx.raw))
   let opCTreeWithRegion : RegionTree _ _ _ := match opType with
-    /- `smt.solver` interprets its body itself. -/
-    | .smt .solver => SMT.interpretSolver (op.getRegions ctx.raw) state.memory
+    | .smt .solver => SMT.interpretSolverCTree (op.getRegions ctx.raw) operands state.memory
+    | .smt .check => SMT.interpretCheckCTree (op.getRegions ctx.raw) state.memory
     | _ => CTree.interp CTree.trigger opCTree
   /- Call the dialect-specific operation interpreter.
   While the user-defined interpreter calls region with a `MemoryState`, we here attach the
@@ -95,7 +96,7 @@ def interpretOp (op : OperationPtr) {ctx : WfIRContext OpCode}
       let (state, results) ← runRegion region values
         ({ variables := state.variables, memory := memoryState } : InterpreterState ctx) inBounds
       return (state.memory, results)
-    | .inr e => CTree.trigger (SubE := CallE ⊕ₑ (ErrorE ⊕ₑ UBE)) e)
+    | .inr e => CTree.trigger (SubE := CallE ⊕ₑ (SmtE ⊕ₑ (ErrorE ⊕ₑ UBE))) e)
     opCTreeWithRegion
   let some variables := state.variables.setResultValues? op resultValues inBounds
     | fail
@@ -147,13 +148,27 @@ def interpretCFG (region : RegionPtr) (values : Array RuntimeValue)
   CTree.iter (fun (next, state) => interpretCFG.iter next state)
     (.inl (⟨firstBlock, by grind⟩, values), state)
 
-/-- Interpret a region starting at its entry block with the given values. -/
+/-- Whether `region` is the body of an `smt.solver`. -/
+def isSolverBody {ctx : WfIRContext OpCode} (region : RegionPtr) : Bool :=
+  (region.getParent! ctx.raw).any (·.getOpType! ctx.raw == .smt .solver)
+
+/--
+Interpret a region starting at its entry block with the given values. The tree of the body of an
+`smt.solver`, with its nested regions, is handed to the solver. A solver body nested in it fails.
+-/
 def interpretRegion (region : RegionPtr) (values : Array RuntimeValue)
     {ctx : WfIRContext OpCode} (state : InterpreterState ctx)
     (inBounds : region.InBounds ctx.raw := by grind)
     : FunctionTree (InterpreterState ctx × Array RuntimeValue) :=
   CTree.mrec (E := RunRegionE ctx (InterpreterState ctx)) (fun ⟨region, values, state, inBounds⟩ =>
-    interpretCFG region values state inBounds) ⟨region, values, state, inBounds⟩
+    if isSolverBody (ctx := ctx) region then
+      let body := CTree.interp_mrec (E := RunRegionE ctx (InterpreterState ctx))
+        (fun ⟨region, values, state, inBounds⟩ =>
+          if isSolverBody (ctx := ctx) region then fail else interpretCFG region values state inBounds)
+        (interpretCFG region values state inBounds)
+      CTree.interp CTree.trigger (SMT.solve body)
+    else
+      interpretCFG region values state inBounds) ⟨region, values, state, inBounds⟩
 
 /-- Interpret a function body with the given runtime arguments and initial memory. -/
 def interpretFunction (op : OperationPtr) (values : Array RuntimeValue) (mem : MemoryState)
