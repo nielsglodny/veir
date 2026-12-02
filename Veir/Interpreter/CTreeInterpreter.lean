@@ -85,8 +85,8 @@ def interpretOp (op : OperationPtr) {ctx : WfIRContext OpCode}
     (op.getResultTypes ctx.raw) operands (op.getSuccessors ctx.raw) state.memory
     (op.getRegions ctx.raw))
   let opCTreeWithRegion : RegionTree _ _ _ := match opType with
-    | .smt .solver => SMT.interpretSolverCTree (op.getRegions ctx.raw) operands state.memory
-    | .smt .check => SMT.interpretCheckCTree (op.getRegions ctx.raw) state.memory
+    | .smt (smtOp@.solver) | .smt (smtOp@.check) =>
+      SMT.interpretRegionOpCTree smtOp (op.getRegions ctx.raw) operands state.memory
     | _ => CTree.interp CTree.trigger opCTree
   /- Call the dialect-specific operation interpreter.
   While the user-defined interpreter calls region with a `MemoryState`, we here attach the
@@ -148,10 +148,6 @@ def interpretCFG (region : RegionPtr) (values : Array RuntimeValue)
   CTree.iter (fun (next, state) => interpretCFG.iter next state)
     (.inl (⟨firstBlock, by grind⟩, values), state)
 
-/-- Whether `region` is the body of an `smt.solver`. -/
-def isSolverBody {ctx : WfIRContext OpCode} (region : RegionPtr) : Bool :=
-  (region.getParent! ctx.raw).any (·.getOpType! ctx.raw == .smt .solver)
-
 /--
 Interpret a region starting at its entry block with the given values. The tree of the body of an
 `smt.solver`, with its nested regions, is handed to the solver. A solver body nested in it fails.
@@ -161,12 +157,10 @@ def interpretRegion (region : RegionPtr) (values : Array RuntimeValue)
     (inBounds : region.InBounds ctx.raw := by grind)
     : FunctionTree (InterpreterState ctx × Array RuntimeValue) :=
   CTree.mrec (E := RunRegionE ctx (InterpreterState ctx)) (fun ⟨region, values, state, inBounds⟩ =>
-    if isSolverBody (ctx := ctx) region then
-      let body := CTree.interp_mrec (E := RunRegionE ctx (InterpreterState ctx))
-        (fun ⟨region, values, state, inBounds⟩ =>
-          if isSolverBody (ctx := ctx) region then fail else interpretCFG region values state inBounds)
+    if SMT.isSolverBody (ctx := ctx) region then
+      SMT.solveRegion (fun ⟨region, values, state, inBounds⟩ =>
+        if SMT.isSolverBody (ctx := ctx) region then fail else interpretCFG region values state inBounds)
         (interpretCFG region values state inBounds)
-      CTree.interp CTree.trigger (SMT.solve body)
     else
       interpretCFG region values state inBounds) ⟨region, values, state, inBounds⟩
 

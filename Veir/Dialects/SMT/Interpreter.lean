@@ -13,8 +13,7 @@ Interpret an `smt` operation on concrete values: a value of sort `!smt.bool` is 
 
 A free variable has no value of its own: `smt.declare_fun` asks the enclosing `smt.solver` for
 one, and `smt.assert` hands an assertion to that solver. `smt.solver` and `smt.check` run
-regions, so `CTree.interpretOp` interprets them with `SMT.interpretSolverCTree` and
-`SMT.interpretCheckCTree` instead. Here, and so in Puddle patterns, they fail.
+regions, so `CTree.interpretOp` interprets them with `SMT.interpretRegionOpCTree` instead. Here, and so in Puddle patterns, they fail.
 -/
 def SMT.interpretOpCTree {EIn : Type} {E : EIn → Type} [ErrorE -< E] [SmtE -< E]
     (opType : SMT) (operands : Array RuntimeValue) (mem : MemoryState) :
@@ -32,28 +31,27 @@ def SMT.interpretOpCTree {EIn : Type} {E : EIn → Type} [ErrorE -< E] [SmtE -< 
   | _, _ => fail
 
 /--
-`smt.solver` runs its body on its operands. `CTree.interpretRegion` hands the tree of a solver body
-to a solver (`SMT.solve`), which decides the checks in it.
+Interpret an `smt` operation with regions. `smt.solver` runs its body on its operands, which
+`CTree.interpretRegion` hands to the solver (`SMT.solve`). `smt.check` runs its `sat` or `unsat`
+region, as the enclosing solver answers.
 -/
-def SMT.interpretSolverCTree {ctx : WfIRContext OpCode} (regions : Array RegionPtr)
+def SMT.interpretRegionOpCTree {ctx : WfIRContext OpCode} (opType : SMT) (regions : Array RegionPtr)
     (operands : Array RuntimeValue) (mem : MemoryState) :
     RegionTree ctx MemoryState (Array RuntimeValue × MemoryState × Option ControlFlowAction) := do
-  let [body] := regions.toList | fail
-  if h : body.InBounds ctx.raw then
-    let (mem, results) ← runRegion body operands mem
+  let (region, values) ← match opType, regions.toList with
+    | .solver, [body] => pure (body, operands)
+    | .check, [sat, _unknown, unsat] => do
+      let isSat ← CTree.trigger (SubE := SmtE) .check
+      pure (if isSat then sat else unsat, #[])
+    | _, _ => fail
+  if h : region.InBounds ctx.raw then
+    let (mem, results) ← runRegion region values mem
     return (results, mem, none)
   else
     fail
 
-/-- `smt.check` runs its `sat` or `unsat` region, as the enclosing `smt.solver` answers. -/
-def SMT.interpretCheckCTree {ctx : WfIRContext OpCode} (regions : Array RegionPtr) (mem : MemoryState) :
-    RegionTree ctx MemoryState (Array RuntimeValue × MemoryState × Option ControlFlowAction) := do
-  let [sat, _unknown, unsat] := regions.toList | fail
-  let region := if ← CTree.trigger (SubE := SmtE) .check then sat else unsat
-  if h : region.InBounds ctx.raw then
-    let (mem, results) ← runRegion region #[] mem
-    return (results, mem, none)
-  else
-    fail
+/-- Whether `region` is the body of an `smt.solver`. -/
+def SMT.isSolverBody {ctx : WfIRContext OpCode} (region : RegionPtr) : Bool :=
+  (region.getParent! ctx.raw).any (·.getOpType! ctx.raw == .smt .solver)
 
 end Veir
